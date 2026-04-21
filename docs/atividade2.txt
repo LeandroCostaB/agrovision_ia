@@ -1,0 +1,1189 @@
+Evolução do projeto agrovision para monitoramento de tráfego + chat ollama + agente de IA em python
+Documentação completa
+
+Ollama, agente e câmera pública no
+AgroVision AI
+
+Material didático para Engenharia de Software e ADS
+
+Jefferson Vorpagel • Abril de 2026
+
+ 
+
+Neste material, vou mostrar a evolução do AgroVision AI para uma versão mais próxima de um sistema real de monitoramento. Mais do que fazer funcionar, quero que vocês entendam como uma aplicação evolui por camadas: da câmera ao modelo visual, do banco ao agente, e do agente à interpretação em linguagem natural.
+
+ 
+
+ 
+
+Sumário
+1. O que o sistema faz hoje
+
+2. Por que estamos fazendo isso
+
+3. Versões usadas no projeto
+
+4. Componentes do sistema
+
+5. Diferença entre YOLO, Ollama e agente
+
+6. Arquitetura atual de arquivos
+
+7. Instalação do Ollama
+
+8. Configuração do .env
+
+9. Passo a passo para rodar o projeto
+
+10. Como ver a câmera pública funcionando
+
+11. Como ver o YOLO funcionando
+
+12. Como ver o agente funcionando
+
+13. O que acontece quando o usuário pergunta no chat
+
+14. O que o agente não faz
+
+15. O que aprendemos com essa evolução
+
+16. Roteiro sugerido de aula
+
+17. Perguntas boas para testar o agente
+
+18. Problemas comuns
+
+19. Cuidados éticos e legais
+
+20. Onde mexer para evoluir
+
+21. Resumo final para explicar aos alunos
+
+1. O que o sistema faz hoje
+Hoje, o AgroVision AI monitora uma fonte de vídeo, detecta objetos relevantes e permite que um agente explique a situação em linguagem natural.
+
+Fluxo geral:
+
+Fluxo geral do sistema
+1. Câmera pública/autorizada
+2. Backend FastAPI abre o stream com OpenCV
+3. YOLO analisa os frames
+4. Sistema salva eventos no SQLite
+5. Dashboard mostra vídeo, capturas e eventos
+6. Agente usa Ollama para interpretar os eventos
+
+Na prática, o sistema consegue:
+
+1. Ler uma câmera local ou pública/autorizada.
+
+2. Detectar objetos com YOLO.
+
+3. Salvar eventos com label, confiança, horário e imagem.
+
+4. Mostrar o monitoramento em uma interface web.
+
+5. Responder perguntas sobre os eventos recentes.
+
+6. Explicar risco operacional e sugerir próxima ação.
+
+2. Por que estamos fazendo isso
+Quero que vocês percebam que esta evolução ensina vários conceitos importantes em um único projeto:
+
+Visão computacional
+
+   Como um modelo YOLO detecta objetos em frames de vídeo.
+
+Backend
+
+   Como expor rotas HTTP com FastAPI e como separar responsabilidades em serviços.
+
+Persistência
+
+   Como salvar eventos no SQLite e como consultar histórico recente.
+
+Integração com IA local
+
+   Como usar Ollama para rodar um LLM sem depender de API externa.
+
+Agentes
+
+   Como criar uma camada que organiza objetivo, contexto e regras para o modelo.
+
+Arquitetura incremental
+
+   Como sair de uma webcam local e evoluir para uma câmera pública/autorizada, transformando dados brutos em interpretação operacional.
+
+3. Versões usadas no projeto
+Ambiente validado nesta máquina:
+
+Python: 3.11.8
+Ollama: 0.20.7
+
+Dependências Python em requirements.txt:
+
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+opencv-python==4.10.0.84
+ultralytics==8.3.0
+jinja2==3.1.4
+python-multipart==0.0.9
+
+Modelo de linguagem usado por padrão:
+
+llama3
+
+Modelo de visão usado por padrão:
+
+yolov8n.pt
+
+Observação: o Ollama não precisa ficar travado em uma versão específica para a aula. O mais importante é ele estar instalado, respondendo em http://127.0.0.1:11434 e com o modelo configurado já baixado.
+
+4. Componentes do sistema
+4.1. Câmera pública/autorizada
+A câmera é a fonte de vídeo. Ela pode ser:
+
+0                         webcam local
+rtsp://...                câmera IP/RTSP autorizada
+https://...mjpg           stream MJPEG
+https://...m3u8           stream HLS, se o OpenCV conseguir abrir
+arquivo.mp4               arquivo de vídeo local
+
+Neste projeto, foi aplicada uma câmera oficial do Caltrans:
+
+CAMERA_SOURCE=https://wzmedia.dot.ca.gov/D11/C214_SB_5_at_Via_De_San_Ysidro.stream/playlist.m3u8
+
+Páginas de referência:
+
+https://cwwp2.dot.ca.gov/vm/streamlist.htm
+https://cwwp2.dot.ca.gov/vm/loc/d11/c214sb5viadesanysidro.htm
+
+O ponto importante para a aula é este: usem somente câmeras públicas oficiais ou privadas com autorização.
+
+4.2. OpenCV
+O OpenCV abre a fonte de vídeo e entrega frames para o backend.
+
+No projeto, isso está em:
+
+services/video_monitor.py
+
+Esse serviço faz o seguinte:
+
+Abre a fonte configurada em CAMERA_SOURCE.
+
+1. Lê frames continuamente.
+
+2. Envia frames para o YOLO.
+
+3. Atualiza o frame mais recente.
+
+4. Reconecta se o stream cair.
+
+4.3. YOLO
+O YOLO é quem faz a predição visual.
+
+Ele olha o frame e responde algo como:
+
+car com confiança 0.84
+person com confiança 0.73
+truck com confiança 0.91
+
+Em termos práticos:
+
+YOLO prediz objetos.
+
+Ele não escreve uma análise textual. Ele apenas detecta objetos e retorna dados.
+
+4.4. SQLite
+Quando o YOLO detecta algo relevante, o sistema salva um evento com campos como:
+
+id
+event_time
+label
+confidence
+image_path
+
+Isso fica em:
+
+detections.db
+
+O código de persistência está em:
+
+services/event_repository.py
+
+4.5. Ollama
+O Ollama é o servidor local que roda o modelo de linguagem.
+
+Ele fica respondendo em:
+
+http://127.0.0.1:11434
+
+No projeto, o endpoint usado é:
+
+OLLAMA_URL=http://127.0.0.1:11434/api/chat
+
+O Ollama não detecta imagem. Ele gera texto.
+
+Em termos práticos:
+
+Ollama gera linguagem natural.
+
+4.6. Agente
+O agente não é o Ollama.
+
+O agente é uma camada de orquestração que usa o Ollama.
+
+No projeto, isso fica em:
+
+services/monitoring_agent.py
+
+O agente define:
+
+nome
+papel
+objetivo
+regras
+contexto
+formato esperado da resposta
+
+Perfil atual:
+
+Nome: Agente AgroVision
+Papel: triagem operacional de eventos
+Objetivo: analisar detecções recentes, explicar riscos e sugerir a próxima ação
+
+Ele pega eventos recentes como:
+
+car, car, truck, person, car
+
+e monta um contexto para o Ollama responder como analista operacional:
+
+Leitura: há presença recorrente de veículos.
+Risco: pode indicar fluxo intenso.
+Recomendação: acompanhar a evolução por alguns minutos.
+
+4.7. Como eu construí esse agente para o projeto
+Agora eu quero chamar a atenção de vocês para um ponto central: este agente não foi criado treinando uma IA nova do zero.
+
+Eu construí isso montando uma camada de orquestração em Python por cima de um modelo de linguagem executado pelo Ollama.
+
+Em termos práticos:
+
+não criamos um novo modelo
+não treinamos uma rede neural do zero
+não substituímos o YOLO
+
+O que fizemos foi:
+
+pegar um modelo genérico de linguagem
+definir identidade para ele
+dar contexto operacional
+criar regras de comportamento
+enviar tudo isso de forma estruturada
+
+Por isso, quando eu explico este projeto, eu sempre reforço: o agente é uma arquitetura de uso do modelo, e não um modelo novo.
+
+4.7.1. A ideia central
+O agente nasce quando o sistema junta quatro elementos:
+
+1. identidade;
+
+2. regras;
+
+3. contexto;
+
+4. histórico curto da conversa.
+
+Esses elementos são enviados ao Ollama para que ele responda dentro do papel que eu defini para o projeto.
+
+Em vez de um chat genérico, nós passamos a ter um agente com função clara dentro do AgroVision AI.
+
+4.7.2. Primeiro passo: definir quem o agente é
+No código, isso foi feito com a estrutura:
+
+@dataclass(frozen=True)
+class AgentProfile:
+    name: str
+    role: str
+    goal: str
+
+Depois foi criado o perfil real do agente:
+
+AGENT_PROFILE = AgentProfile(
+    name="Agente AgroVision",
+    role="triagem operacional de eventos",
+    goal="Analisar detecções recentes, explicar riscos e sugerir a próxima ação.",
+)
+
+Aqui acontece a primeira construção do agente.
+
+O sistema passa a saber:
+
+qual é o nome do agente
+qual é o papel dele
+qual é o objetivo operacional dele
+
+Sem isso, o modelo responderia como um assistente genérico. Com essa estrutura, ele passa a responder como parte do sistema.
+
+4.7.3. Segundo passo: definir regras de comportamento
+Depois, eu criei um prompt de sistema para orientar como o agente deve agir.
+
+Trecho conceitual:
+
+system_prompt = (
+    f"Você é o {AGENT_PROFILE.name}, um agente de {AGENT_PROFILE.role}. "
+    f"Objetivo: {AGENT_PROFILE.goal} "
+    "Trate os dados como monitoramento operacional autorizado de ambiente real. "
+    "Responda em português do Brasil, de forma direta e útil. "
+    "Use os eventos fornecidos como fonte principal. "
+    "Não invente dados que não aparecem no contexto. "
+    "Não tente identificar pessoas; fale apenas sobre eventos, riscos e próximas ações. "
+    "Quando fizer sentido, organize a resposta em: leitura, risco e recomendação."
+)
+
+Esse trecho é importante porque mostra que o agente não aparece por mágica.
+
+Ele surge porque o sistema informa ao modelo:
+
+quem ele é;
+qual é sua função;
+como deve responder;
+quais limites precisa respeitar;
+qual formato de resposta é desejado.
+Em outras palavras:
+
+o agente é criado com instruções estruturadas
+
+4.7.4. Terceiro passo: transformar eventos em contexto
+O modelo de linguagem não deve receber apenas dados soltos como:
+
+car
+truck
+person
+0.82
+0.77
+0.91
+
+Por isso foi criada a função:
+
+build_event_context(events)
+
+Ela transforma os eventos recentes em um resumo operacional compreensível.
+
+Esse resumo inclui, por exemplo:
+
+quantidade de eventos;
+evento mais recente;
+distribuição das labels;
+confiança média;
+lista resumida dos últimos eventos.
+Assim, o agente não recebe apenas dados brutos. Ele recebe um contexto organizado para interpretar e devolver uma análise melhor.
+
+Exemplo conceitual:
+
+Contexto operacional para o agente:
+- Eventos considerados: 12
+- Evento mais recente: car em 2026-04-15 16:50:35
+- Distribuição recente: car: 6, truck: 3, person: 2
+- Confiança média: 0.81
+Eventos recentes:
+- #101 | ...
+
+4.7.5. Quarto passo: manter memória curta da conversa
+Outro ponto importante é que o agente não responde toda pergunta como se fosse a primeira.
+
+Para isso existe a função:
+
+normalize_history(history)
+
+Ela pega as mensagens recentes da conversa e filtra apenas o que faz sentido enviar ao modelo.
+
+Também existe um limite:
+
+MAX_HISTORY_MESSAGES = 8
+
+Isso significa que o agente trabalha com uma memória curta, suficiente para manter continuidade, sem carregar histórico em excesso.
+
+Na prática, isso permite que o usuário faça perguntas como:
+
+E agora, qual é o risco?
+
+sem precisar repetir tudo de novo.
+
+4.7.6. Quinto passo: juntar tudo e enviar ao Ollama
+A etapa final é feita pela função:
+
+build_agent_messages(question, history, events)
+
+Ela monta a sequência completa de mensagens que será enviada ao modelo.
+
+A estrutura é esta:
+
+[
+    {"role": "system", "content": system_prompt},
+    {"role": "system", "content": build_event_context(events)},
+    *normalize_history(history),
+    {"role": "user", "content": question},
+]
+
+Ou seja, antes do modelo responder, ele recebe:
+
+1. as regras e a identidade do agente;
+
+2. o contexto operacional dos eventos;
+
+3. o histórico recente da conversa;
+
+4. a pergunta atual do usuário.
+
+Só depois disso o Ollama gera a resposta.
+
+4.7.7. O que de fato criamos
+Se eu fosse resumir isso para vocês em sala, eu diria o seguinte:
+
+não criamos um novo cérebro artificial
+criamos uma camada Python que organiza como o modelo deve pensar dentro do sistema
+
+Então, na prática, o agente é:
+
+uma camada de software;
+uma estratégia de uso do LLM;
+uma estrutura de identidade, contexto e regras;
+uma ponte entre os eventos detectados e a resposta em linguagem natural.
+4.7.8. Diferença entre modelo e agente
+
+Aqui eu faço questão de deixar algo muito claro em aula.
+
+Modelo de linguagem
+  gera texto a partir de mensagens recebidas
+
+Agente
+  organiza as mensagens, define papel, limita comportamento e orienta a resposta
+
+Portanto:
+
+o Ollama executa o modelo
+o Python organiza o comportamento do agente
+
+4.7.9. Resumo direto para a turma
+
+Uma forma simples de resumir:
+
+Eu criei esse agente ao pegar um modelo de linguagem genérico e envolver ele com uma camada Python que define identidade, regras, memória curta e contexto operacional dos eventos detectados.
+
+Outra forma, ainda mais direta:
+
+O agente não foi treinado do zero. Ele foi construído quando eu organizei, em Python, como o modelo deve agir dentro do AgroVision AI.
+
+4.7.10. Fluxo mental do agente
+Para fechar esta parte, visualizem assim:
+
+Fluxo mental do agente
+1. Eventos do banco
+2. Python resume os eventos
+3. Python define o papel do agente
+4. Python envia o histórico recente
+5. Ollama recebe esse contexto
+6. O modelo responde como Agente AgroVision
+
+O ponto principal é este:
+
+o agente não é só o modelo
+o agente é o modelo + contexto + regras + organização da aplicação
+
+5. Diferença entre YOLO, Ollama e agente
+Esta é uma das partes mais importantes do projeto:
+
+YOLO
+  Faz predição visual.
+  Exemplo: “isso é um carro com confiança 0.82”.
+
+Ollama
+  Roda o modelo de linguagem local.
+  Exemplo: gera uma resposta textual.
+
+Agente
+  Organiza objetivo, contexto e regras.
+  Exemplo: transforma eventos detectados em análise e recomendação.
+
+Fluxo real:
+
+Fluxo real do sistema
+1. Câmera
+2. YOLO detecta objetos
+3. SQLite salva eventos
+4. O agente monta o contexto
+5. Ollama gera a resposta
+6. O usuário vê a análise no painel
+
+Resposta curta para memorizar:
+
+YOLO prediz objetos.
+Ollama escreve texto.
+Agente decide como o Ollama deve raciocinar com os dados do projeto.
+
+6. Arquitetura atual de arquivos
+app.py
+  Rotas FastAPI, startup da aplicação e integração entre os serviços.
+
+services/config.py
+  Configurações, leitura do .env e valores padrão.
+
+services/schemas.py
+  Modelos Pydantic usados nas rotas de chat.
+
+services/event_repository.py
+  SQLite: cria tabela, salva evento, lista eventos e conta registros.
+
+services/capture_store.py
+  Busca imagens salvas em static/captures.
+
+services/video_monitor.py
+  Câmera, OpenCV, YOLO, detecções, capturas e stream MJPEG.
+
+services/ollama_client.py
+  Comunicação HTTP com Ollama, streaming e warmup do modelo.
+
+services/monitoring_agent.py
+  Perfil do agente e montagem do contexto operacional.
+
+templates/index.html
+  Interface HTML do dashboard.
+
+static/dashboard.css
+  Estilos do dashboard.
+
+static/dashboard.js
+  Interação do chat e leitura de streaming.
+
+Arquivos de aulas anteriores mantidos como referência:
+
+services/chat_service.py
+services/event_store.py
+services/detector.py
+
+Eles não são o fluxo principal da versão atual.
+
+7. Instalação do Ollama
+Antes de instalar qualquer coisa, deixo uma diferença importante bem clara para vocês:
+
+Ollama
+  É instalado na máquina. Ele roda o modelo de linguagem.
+
+llama3
+  É baixado pelo Ollama. Ele é o modelo usado para gerar respostas.
+
+Agente AgroVision
+  Não é instalado. Ele já faz parte do código Python do projeto.
+
+O agente está em:
+
+services/monitoring_agent.py
+
+Ele passa a funcionar quando o backend FastAPI sobe:
+
+python -m uvicorn app:app --reload
+
+Para confirmar se o agente carregou:
+
+http://127.0.0.1:8000/agent/status
+
+7.1. Windows
+Caminho recomendado para a sala:
+
+1. Acessar:
+
+https://ollama.com/download
+
+2. Baixar e instalar.
+
+3. Abrir um novo PowerShell e testar:
+
+ollama --version
+
+Opção por comando:
+
+irm https://ollama.com/install.ps1 | iex
+
+7.2. Linux/macOS
+curl -fsSL https://ollama.com/install.sh | sh
+ollama --version
+
+7.3. Baixar o modelo
+O projeto usa llama3 por padrão:
+
+ollama pull llama3
+ollama list
+
+Teste rápido:
+
+ollama run llama3
+
+Se a máquina for mais fraca, vocês podem usar um modelo menor:
+
+ollama pull llama3.2:3b
+$env:OLLAMA_MODEL="llama3.2:3b"
+
+Nesse caso, o .env também precisa usar o mesmo nome:
+
+OLLAMA_MODEL=llama3.2:3b
+
+8. Configuração do .env
+
+O arquivo .env controla o comportamento local do projeto.
+
+Exemplo atual:
+
+OLLAMA_URL=http://127.0.0.1:11434/api/chat
+OLLAMA_MODEL=llama3
+OLLAMA_TIMEOUT=120
+OLLAMA_KEEP_ALIVE=30m
+AGENT_EVENT_LIMIT=12
+
+CAMERA_SOURCE=https://wzmedia.dot.ca.gov/D11/C214_SB_5_at_Via_De_San_Ysidro.stream/playlist.m3u8
+CAMERA_RECONNECT_SECONDS=5
+
+Significado:
+
+OLLAMA_URL
+  Endpoint local do Ollama.
+
+OLLAMA_MODEL
+  Modelo usado para gerar respostas.
+
+OLLAMA_TIMEOUT
+  Tempo máximo de espera pela resposta.
+
+OLLAMA_KEEP_ALIVE
+  Mantém o modelo carregado por mais tempo.
+
+AGENT_EVENT_LIMIT
+  Quantos eventos recentes entram no contexto do agente.
+
+CAMERA_SOURCE
+  Fonte de vídeo usada pelo OpenCV.
+
+CAMERA_RECONNECT_SECONDS
+  Tempo entre tentativas de reconexão quando o stream cai.
+
+Atenção: o .env não deve ser commitado quando tiver chaves, senhas ou fontes privadas.
+
+9. Passo a passo para rodar o projeto
+Esta é a sequência que eu quero que vocês consigam executar sozinhos depois de clonar ou baixar o projeto.
+
+Checklist rápido:
+
+1. Ter Python 3.10+ ou 3.11 instalado.
+2. Ter Ollama instalado.
+3. Baixar o modelo llama3.
+4. Criar/ativar ambiente virtual.
+5. Instalar requirements.txt.
+6. Conferir o .env.
+7. Subir o FastAPI.
+8. Abrir painel, camera/status, events e agent/status.
+
+9.1. Ativar ambiente virtual
+Se a pasta .venv ainda não existir:
+
+cd C:\projetos\agrovision_ia
+python -m venv .venv
+
+Depois ativem:
+
+cd C:\projetos\agrovision_ia
+.\.venv\Scripts\Activate.ps1
+
+Se o PowerShell bloquear a ativação:
+
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\.venv\Scripts\Activate.ps1
+
+9.2. Instalar dependências
+pip install -r requirements.txt
+
+9.3. Verificar Ollama
+Verifiquem se o Ollama está instalado:
+
+ollama --version
+
+Verifiquem se o modelo existe:
+
+ollama list
+
+Se llama3 não aparecer:
+
+ollama pull llama3
+
+Teste da API:
+
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:11434/api/tags
+
+Se falhar, subam o Ollama:
+
+ollama serve
+
+Depois deixem esse terminal aberto e usem outro terminal para subir o projeto.
+
+9.4. Conferir o .env
+
+O arquivo .env deve ter pelo menos:
+
+OLLAMA_URL=http://127.0.0.1:11434/api/chat
+OLLAMA_MODEL=llama3
+OLLAMA_TIMEOUT=120
+OLLAMA_KEEP_ALIVE=30m
+AGENT_EVENT_LIMIT=12
+CAMERA_SOURCE=https://wzmedia.dot.ca.gov/D11/C214_SB_5_at_Via_De_San_Ysidro.stream/playlist.m3u8
+CAMERA_RECONNECT_SECONDS=5
+
+9.5. Subir o backend
+python -m uvicorn app:app --reload
+
+Ou:
+
+.\run.ps1 -Foreground
+
+Observação: o run.ps1 atual sobe na porta 8001. O comando direto com uvicorn costuma usar 8000.
+
+9.6. Abrir o painel
+http://127.0.0.1:8000
+
+Ou, se usar run.ps1:
+
+http://127.0.0.1:8001
+
+9.7. Validar se tudo está funcionando
+Abram estas rotas:
+
+http://127.0.0.1:8000/health
+http://127.0.0.1:8000/camera/status
+http://127.0.0.1:8000/events
+http://127.0.0.1:8000/agent/status
+
+Resultado esperado:
+
+/health
+  status ok
+
+/camera/status
+  online true
+  source_type stream
+
+/events
+  lista de eventos detectados pelo YOLO
+
+/agent/status
+  name Agente AgroVision
+  context_preview preenchido
+
+No painel, testem no chat:
+
+Leia os eventos recentes, avalie o risco e recomende a próxima ação.
+
+10. Como ver a câmera pública funcionando
+Abram:
+
+http://127.0.0.1:8000/camera/status
+
+Resposta esperada:
+
+{
+  "online": true,
+  "connected": true,
+  "has_live_frame": true,
+  "source_type": "stream"
+}
+
+Também podem testar uma imagem atual:
+
+http://127.0.0.1:8000/frame
+
+E o stream que o front usa:
+
+http://127.0.0.1:8000/video_feed
+
+Importante: o front não acessa a câmera pública diretamente.
+
+Ele acessa:
+
+/video_feed
+
+Quem abre a câmera pública é o backend.
+
+Isso é melhor porque:
+
+1. O YOLO precisa ver os frames antes.
+
+2. O backend salva eventos.
+
+3. O agente usa os eventos salvos.
+
+4. Credenciais de câmera não ficam expostas no HTML.
+
+5. A câmera pode ser trocada sem alterar o front.
+
+11. Como ver o YOLO funcionando
+Abram:
+
+http://127.0.0.1:8000/events
+
+Quando o YOLO detectar algo, aparecem registros como:
+
+{
+  "event_time": "2026-04-15 16:50:35",
+  "label": "car",
+  "confidence": 0.82,
+  "image_path": "/static/captures/capture_..."
+}
+
+Isso prova que a predição visual está acontecendo.
+
+O código principal fica em:
+
+services/video_monitor.py
+
+Trecho conceitual:
+
+results = self.model(frame, ...)
+
+Depois o sistema extrai:
+
+label
+confidence
+box
+
+12. Como ver o agente funcionando
+Existem duas formas principais.
+
+12.1. Pelo painel
+Abram:
+
+http://127.0.0.1:8000
+
+No bloco Agente AgroVision, perguntem:
+
+Leia os eventos recentes, avalie o risco e recomende a próxima ação.
+
+Se estiver funcionando, a resposta deve parecer com:
+
+Leitura: ...
+Risco: ...
+Recomendação: ...
+
+12.2. Pela rota de inspeção
+Abram:
+
+http://127.0.0.1:8000/agent/status
+
+Ela mostra:
+
+nome do agente
+papel
+objetivo
+quantos eventos entram no contexto
+preview do contexto enviado ao modelo
+
+O campo mais importante é:
+
+context_preview
+
+Ele mostra o que o agente está usando para orientar o Ollama.
+
+13. O que acontece quando o usuário pergunta no chat
+Quando o usuário pergunta:
+
+O que está acontecendo agora?
+
+O fluxo é:
+
+Fluxo do chat
+1. Frontend envia POST /chat
+2. services/ollama_client.py recebe a pergunta
+3. Busca eventos recentes no SQLite
+4. services/monitoring_agent.py monta o contexto do agente
+5. Envia o payload para Ollama em /api/chat
+6. Ollama gera o texto
+7. A resposta volta para o painel
+
+Sem agente:
+
+Sem agente: a pergunta vai direto para o Ollama, que responde de forma genérica.
+
+Com agente:
+
+Com agente: os eventos, o papel do agente, o objetivo, as regras e a pergunta chegam ao Ollama como contexto operacional; por isso a resposta fica mais útil e específica.
+
+14. O que o agente não faz
+Isso também precisa ficar claro.
+
+O agente:
+
+não vê a imagem diretamente;
+não substitui o YOLO;
+não identifica pessoas;
+não reconhece rosto;
+não acessa câmera por conta própria;
+não executa ações externas ainda.
+Ele interpreta eventos já detectados.
+
+Hoje ele recomenda. No futuro, ele poderia executar ações como:
+
+1. gerar alerta no painel;
+
+2. classificar severidade;
+
+3. criar relatório automático;
+
+4. enviar notificação;
+
+5. comparar padrões por horário;
+
+6. abrir chamado em outro sistema.
+
+15. O que aprendemos com essa evolução
+15.1. Separação de responsabilidades
+Antes, muita coisa ficava no app.py.
+
+Agora:
+
+câmera fica em video_monitor.py
+banco fica em event_repository.py
+ollama fica em ollama_client.py
+agente fica em monitoring_agent.py
+configuração fica em config.py
+
+Isso facilita manutenção, aula e evolução.
+
+15.2. IA não é uma coisa única
+Neste projeto existem dois tipos de IA:
+
+YOLO: IA visual
+Ollama/LLM: IA de linguagem
+
+O agente conecta as duas por meio dos eventos.
+
+15.3. Agente é arquitetura, não magia
+O agente não é um modelo novo.
+
+Ele é uma forma organizada de usar o modelo:
+
+papel
+objetivo
+contexto
+regras
+saída esperada
+
+15.4. Sistemas reais precisam de observabilidade
+Por isso criamos rotas como:
+
+/health
+/camera/status
+/agent/status
+/events
+
+Elas ajudam a entender se o sistema está vivo e onde está o problema.
+
+16. Roteiro sugerido de aula
+Aula 1: Relembrar base do projeto
+O que é FastAPI.
+O que é YOLO.
+Como a câmera local funcionava.
+Como eventos eram salvos.
+Aula 2: Ollama
+Instalar Ollama.
+Baixar llama3.
+
+Testar /api/tags.
+
+Explicar LLM local.
+Aula 3: Agente
+Explicar diferença entre chat comum e agente.
+Mostrar services/monitoring_agent.py.
+
+Mostrar /agent/status.
+
+Fazer perguntas no painel.
+Aula 4: Câmera pública
+Explicar CAMERA_SOURCE.
+
+Trocar webcam por stream público/autorizado.
+Mostrar /camera/status.
+
+Mostrar que /video_feed continua igual no front.
+
+Aula 5: Sistema completo
+Câmera pública gera frames.
+YOLO detecta.
+SQLite salva.
+Agente interpreta.
+Dashboard mostra tudo.
+17. Perguntas boas para testar o agente
+Usem no painel:
+
+O que foi detectado nos últimos eventos?
+
+Existe algum padrão no monitoramento atual?
+
+Avalie o risco operacional agora.
+
+Qual deve ser a próxima ação?
+
+Resuma a situação da câmera em 3 pontos.
+
+Com base nos eventos recentes, isso parece normal ou exige atenção?
+
+18. Problemas comuns
+Ollama não responde
+Teste:
+
+Invoke-WebRequest -UseBasicParsing http://127.0.0.1:11434/api/tags
+
+Se falhar:
+
+ollama serve
+
+Modelo não encontrado
+Teste:
+
+ollama list
+
+Baixem:
+
+ollama pull llama3
+
+Câmera não conecta
+Teste:
+
+http://127.0.0.1:8000/camera/status
+
+Se online for false, verifiquem:
+
+CAMERA_SOURCE
+internet
+permissão da fonte
+formato do stream
+
+Front não mostra a câmera
+O front usa:
+
+/video_feed
+
+Então testem direto:
+
+http://127.0.0.1:8000/video_feed
+
+Se /camera/status está online, mas /video_feed não abre, o problema está no stream MJPEG gerado pelo backend.
+
+Agente responde genérico
+Verifiquem:
+
+http://127.0.0.1:8000/agent/status
+
+Se events_in_context for 0, o agente não tem eventos para interpretar.
+
+19. Cuidados éticos e legais
+Este projeto deve ser usado com:
+
+câmeras públicas oficiais;
+câmeras privadas autorizadas;
+finalidade didática ou operacional legítima;
+sem identificação facial;
+sem tentativa de identificar pessoas;
+sem armazenar dados sensíveis desnecessários.
+O agente deve falar sobre:
+
+eventos
+objetos
+risco operacional
+próxima ação
+
+E não sobre:
+
+identidade de pessoas
+perfil individual
+reconhecimento facial
+vigilância invasiva
+
+20. Onde mexer para evoluir
+Trocar a câmera
+Arquivo:
+
+.env
+
+Variável:
+
+CAMERA_SOURCE=...
+
+Trocar o modelo do Ollama
+Arquivo:
+
+.env
+
+Variável:
+
+OLLAMA_MODEL=llama3
+
+Alterar o comportamento do agente
+Arquivo:
+
+services/monitoring_agent.py
+
+Pontos principais:
+
+AGENT_PROFILE
+build_agent_messages
+build_event_context
+
+Alterar classes detectadas
+Arquivo:
+
+services/config.py
+
+Campo:
+
+target_classes
+
+Hoje:
+
+person
+car
+truck
+bus
+motorcycle
+
+21. Resumo final para explicar aos alunos
+Quero que vocês guardem a ideia central deste projeto: ele mostra como combinar visão computacional e IA generativa local em uma aplicação que já se parece com um sistema real.
+
+O YOLO transforma vídeo em dados:
+
+Leitura da visão computacional:
+frame resulta em objeto + confiança
+
+O banco transforma detecções em histórico:
+
+Registro persistido:
+objeto + horário + imagem se tornam um evento
+
+O agente transforma eventos em interpretação:
+
+Interpretação do agente:
+eventos recentes viram leitura + risco + recomendação
+
+O Ollama transforma o contexto em texto:
+
+Resposta do LLM:
+prompt contextualizado gera resposta em linguagem natural
+
+AgroVision_AI_Documentacao_Completa_v4.pdf
+
+E o dashboard transforma tudo isso em uma experiência visual para o usuário.
+
+A evolução principal é esta:
+
+Evolução do projeto
+1. webcam local
+2. câmera pública/autorizada
+3. YOLO detectando o ambiente real
+4. agente interpretando os eventos
+5. sistema pronto para próximas automações
+
+Em resumo: o agente não é só o modelo. O agente é o modelo somado ao contexto, às regras e à organização da aplicação.

@@ -1,25 +1,51 @@
 <!DOCTYPE html>
-<html>
+<html lang="pt-br">
 <head>
-    <title>AgroVision</title>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AgroVision AI - Dashboard</title>
+    <link rel="stylesheet" href="/static/dashboard.css">
 </head>
 <body>
+    <header>
+        <h1>AgroVision AI</h1>
+        <div id="status-bar">
+            Câmera: <span id="camera-status">Conectando...</span>
+        </div>
+    </header>
 
-<h1>AgroVision Dashboard 🚀</h1>
+    <main>
+        <div id="video-container">
+            <h2>Monitoramento em Tempo Real</h2>
+            <img id="video-feed" src="/video_feed" alt="Video Stream">
+        </div>
 
-<h2>📷 Câmera</h2>
-<img src="/frame" width="600">
+        <div id="chat-container">
+            <h2>Chat com {{ agent_name }}</h2>
+            <div id="chat-messages"></div>
+            <div id="chat-input-area">
+                <input type="text" id="chat-input" placeholder="Pergunte sobre os eventos recentes...">
+                <button id="chat-send">Enviar</button>
+            </div>
+        </div>
 
-<h2>📊 Eventos</h2>
-<ul>
-    {% for event in events %}
-        <li>
-            {{ event.event_time }} - {{ event.label }} ({{ event.confidence }})
-            <br>
-            <img src="{{ event.image_path }}" width="200">
-        </li>
-    {% endfor %}
-</ul>
+        <div id="events-container">
+            <h2>Últimas Detecções</h2>
+            <div id="events-list">
+                {% for event in events %}
+                <div class="event-card">
+                    <img src="{{ event.image_path }}" alt="{{ event.label }}">
+                    <div class="event-info">
+                        <strong>{{ event.label }}</strong>
+                        <span>Confiança: {{ "%.2f"|format(event.confidence) }}</span>
+                        <small>{{ event.event_time }}</small>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </main>
 
+    <script src="/static/dashboard.js"></script>
 </body>
 </html>

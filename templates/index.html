@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>AgroVision</title>
+</head>
+<body>
+
+<h1>AgroVision Dashboard 🚀</h1>
+
+<h2>📷 Câmera</h2>
+<img src="/frame" width="600">
+
+<h2>📊 Eventos</h2>
+<ul>
+    {% for event in events %}
+        <li>
+            {{ event.event_time }} - {{ event.label }} ({{ event.confidence }})
+            <br>
+            <img src="{{ event.image_path }}" width="200">
+        </li>
+    {% endfor %}
+</ul>
+
+</body>
+</html>
